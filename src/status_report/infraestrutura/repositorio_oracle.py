@@ -15,6 +15,8 @@ import oracledb
 
 from status_report.configuracao import Configuracoes
 from status_report.dominio.modelos import (
+    LinhaCronogramaCabecalho,
+    LinhaCronogramaEtapa,
     LinhaHorasPlanejado,
     LinhaHorasPrevistoEtapa,
     LinhaHorasRealizado,
@@ -236,6 +238,58 @@ _SQL_HORAS_PREVISTO_ETAPAS = f"""
         d.nr_sequencia, e.nr_sequencia
 """
 
+# Cronograma resumido — cabecalho (adaptado do relatorio Tasy).
+# Sem filtro ie_estrutura: a selecao do cronograma ativo fica na agregacao.
+_SQL_CRONOGRAMA_CABECALHO = """
+    SELECT
+        a.nr_sequencia                              AS nr_sequencia_1,
+        a.ds_objetivo                               AS ds_objetivo,
+        NVL(a.qt_total_horas, 0)                    AS qt_horas_prevista,
+        NVL(a.qt_horas_realizado, 0)                AS qt_horas_realizado,
+        NVL(a.qt_total_horas - a.qt_horas_realizado, 0) AS qt_saldo,
+        a.dt_inicio                                 AS dt_inicio,
+        a.dt_fim_real                               AS dt_fim_real,
+        a.dt_fim                                    AS dt_fim_previsto
+    FROM
+        proj_cronograma a
+    WHERE
+            ( a.nr_seq_cliente = :nr_seq_cliente OR :nr_seq_cliente = 0 )
+        AND a.nr_seq_proj = :nr_seq_proj
+    ORDER BY
+        a.nr_sequencia
+"""
+
+# Cronograma resumido — etapas (hierarquia via nr_seq_superior).
+# O select original do Tasy filtrava apenas raizes (nr_seq_superior IS NULL).
+# Aqui buscamos todas as etapas do cronograma para montar a arvore no slide.
+# Etapas do cronograma + risco (outer join), como no relatorio Tasy.
+_SQL_CRONOGRAMA_ETAPAS = """
+    SELECT
+        a.nr_sequencia                              AS nr_sequencia_2,
+        a.ds_atividade                              AS ds_atividade,
+        a.nr_seq_superior                           AS nr_seq_superior,
+        a.dt_inicio_real                            AS dt_inicio,
+        a.dt_fim_real                               AS dt_fim,
+        a.dt_inicio_prev                            AS dt_inicio_prev,
+        a.dt_fim_prev                               AS dt_fim_prev,
+        NVL(a.qt_hora_prev, 0)                      AS qt_hora_prev,
+        NVL(a.qt_hora_real, 0)                      AS qt_hora_real,
+        NVL(a.qt_hora_prev - a.qt_hora_real, 0)     AS qt_saldo,
+        obter_descricao_padrao(
+            'PROJ_RISCO_IMPLANTACAO', 'DS_TITULO', b.nr_seq_risco
+        )                                           AS ds_risco,
+        NVL(a.nr_seq_apres, a.nr_sequencia)         AS nr_seq_apres
+    FROM
+        proj_cron_etapa a
+        LEFT JOIN proj_risco_impl_ativ b
+               ON a.nr_sequencia = b.nr_seq_etapa_cron
+    WHERE
+        a.nr_seq_cronograma = :nr_sequencia_1
+    ORDER BY
+        NVL(a.nr_seq_apres, a.nr_sequencia),
+        a.nr_sequencia
+"""
+
 
 def _num(valor) -> float:
     return float(valor) if valor is not None else 0.0
@@ -402,6 +456,69 @@ def consultar_horas_previsto_etapas(
         )
         for l in linhas
     ]
+
+
+def consultar_cronograma_cabecalho(
+    config: Configuracoes,
+    nr_seq_cliente: int | str = 0,
+    nr_seq_proj: int | str = 0,
+) -> list[LinhaCronogramaCabecalho]:
+    """Cabecalhos de cronograma com estrutura EL do projeto."""
+    with conectar(config) as conexao:
+        with conexao.cursor() as cursor:
+            cursor.execute(
+                _SQL_CRONOGRAMA_CABECALHO,
+                nr_seq_cliente=int(nr_seq_cliente or 0),
+                nr_seq_proj=int(nr_seq_proj or 0),
+            )
+            linhas = cursor.fetchall()
+    return [
+        LinhaCronogramaCabecalho(
+            nr_sequencia=int(l[0]),
+            ds_objetivo=str(l[1] or "").strip(),
+            qt_horas_prevista=_num(l[2]),
+            qt_horas_realizado=_num(l[3]),
+            qt_saldo=_num(l[4]),
+            dt_inicio=l[5],
+            dt_fim_real=l[6],
+            dt_fim_previsto=l[7],
+        )
+        for l in linhas
+    ]
+
+
+def consultar_cronograma_etapas(
+    config: Configuracoes,
+    nr_sequencia_cronograma: int | str,
+) -> list[LinhaCronogramaEtapa]:
+    """Etapas do cronograma (todas), para montar a hierarquia no slide."""
+    with conectar(config) as conexao:
+        with conexao.cursor() as cursor:
+            cursor.execute(
+                _SQL_CRONOGRAMA_ETAPAS,
+                nr_sequencia_1=int(nr_sequencia_cronograma),
+            )
+            linhas = cursor.fetchall()
+    resultado: list[LinhaCronogramaEtapa] = []
+    for l in linhas:
+        superior = l[2]
+        resultado.append(
+            LinhaCronogramaEtapa(
+                nr_sequencia=int(l[0]),
+                ds_atividade=str(l[1] or "").strip(),
+                nr_seq_superior=int(superior) if superior is not None else None,
+                dt_inicio=l[3],
+                dt_fim=l[4],
+                dt_inicio_prev=l[5],
+                dt_fim_prev=l[6],
+                qt_hora_prev=_num(l[7]),
+                qt_hora_real=_num(l[8]),
+                qt_saldo=_num(l[9]),
+                ds_risco=str(l[10] or "").strip(),
+                nr_seq_apres=int(l[11] or 0),
+            )
+        )
+    return resultado
 
 
 def testar_conexao(config: Configuracoes) -> str:

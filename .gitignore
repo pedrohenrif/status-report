@@ -2,6 +2,11 @@
 __pycache__/
 *.pyc
 .env
+env
 credentials/
 video_frames/
 instantclient*/
+dist/
+build/
+*.spec
+*.ico

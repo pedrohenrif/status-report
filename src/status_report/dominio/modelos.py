@@ -17,6 +17,21 @@ def _sanitizar_nome_arquivo(texto: str) -> str:
 
 
 @dataclass(frozen=True)
+class OpcoesSlides:
+    """Quais slides a coordenadora quer gerar para o cliente."""
+
+    indice: bool = True
+    controle_horas: bool = True
+    cronograma: bool = True
+    projeto_funcional: bool = True
+    assuntos_gerais: bool = True
+    alvos: bool = True
+    gestao_riscos: bool = True
+    acoes_semanais: bool = True
+    equipes_papeis: bool = True
+
+
+@dataclass(frozen=True)
 class ClienteFila:
     """Linha da Fila_StatusReport que indica um cliente a ser processado."""
 
@@ -30,6 +45,8 @@ class ClienteFila:
     nr_seq_cliente: str = ""
     nr_seq_proj: str = ""
     nome_projeto: str = ""
+    opcoes_slides: OpcoesSlides = field(default_factory=OpcoesSlides)
+    assuntos_gerais: str = ""
 
     def nome_arquivo_pdf(self, data_referencia: date) -> str:
         if self.nome_pdf_customizado:
@@ -190,6 +207,60 @@ class ControleHoras:
 
 
 @dataclass(frozen=True)
+class LinhaCronogramaCabecalho:
+    """Cabecalho do cronograma EL (proj_cronograma)."""
+
+    nr_sequencia: int
+    ds_objetivo: str
+    qt_horas_prevista: float
+    qt_horas_realizado: float
+    qt_saldo: float
+    dt_inicio: datetime | None
+    dt_fim_real: datetime | None
+    dt_fim_previsto: datetime | None
+
+
+@dataclass(frozen=True)
+class LinhaCronogramaEtapa:
+    """Etapa bruta do cronograma (proj_cron_etapa), com hierarquia."""
+
+    nr_sequencia: int
+    ds_atividade: str
+    nr_seq_superior: int | None
+    dt_inicio: datetime | None
+    dt_fim: datetime | None
+    dt_inicio_prev: datetime | None
+    dt_fim_prev: datetime | None
+    qt_hora_prev: float
+    qt_hora_real: float
+    qt_saldo: float
+    ds_risco: str
+    nr_seq_apres: int
+
+
+@dataclass(frozen=True)
+class LinhaCronogramaResumo:
+    """Linha ja achatada para o slide (com nivel e indentacao)."""
+
+    nr_sequencia: int
+    nome: str
+    nivel: int
+    tem_filhos: bool
+    qt_hora_prev: float
+    dt_inicio: datetime | None
+    dt_fim: datetime | None
+    ds_risco: str
+
+
+@dataclass(frozen=True)
+class CronogramaResumido:
+    """Cronograma EL + etapas hierarquicas prontas para o slide."""
+
+    cabecalho: LinhaCronogramaCabecalho
+    linhas: list[LinhaCronogramaResumo]
+
+
+@dataclass(frozen=True)
 class ProjetoFuncionalAgrupado:
     """Itens do Projeto Funcional separados por status.
 
@@ -203,3 +274,92 @@ class ProjetoFuncionalAgrupado:
     total_concluidos: int
     total_em_andamento: int
     total_pendentes: int
+
+
+@dataclass(frozen=True)
+class ItemAlvo:
+    """Uma linha da planilha semanal de Alvos."""
+
+    origem: str
+    dono: str
+    descricao: str
+    desfecho: str
+    eh_grupo: bool = False
+
+
+@dataclass(frozen=True)
+class AlvosSemana:
+    """Conteudo da aba semanal mais recente de Alvos."""
+
+    nome_aba: str
+    data_aba: date | None
+    dt_inicio: str
+    dt_final: str
+    cliente: str
+    itens: list[ItemAlvo]
+    total_itens: int
+
+
+@dataclass(frozen=True)
+class ItemRisco:
+    """Uma linha da planilha de Gestao de Riscos."""
+
+    data: str
+    risco: str
+    consequencia: str
+    criticidade: str
+    medida: str
+    responsavel: str
+    evidencia: str
+    eh_grupo: bool = False
+
+
+@dataclass(frozen=True)
+class GestaoRiscos:
+    """Conteudo da aba de Gestao de Riscos (ou aba datada futura)."""
+
+    nome_aba: str
+    data_aba: date | None
+    itens: list[ItemRisco]
+    total_itens: int
+
+
+@dataclass(frozen=True)
+class ItemAcaoSemanal:
+    """Uma linha da planilha semanal de Acoes."""
+
+    descricao: str
+    responsavel: str
+    status: str
+    desfecho: str
+
+
+@dataclass(frozen=True)
+class AcoesSemanais:
+    """Conteudo da aba semanal mais recente de Acoes."""
+
+    nome_aba: str
+    data_aba: date | None
+    cliente_projeto: str
+    itens: list[ItemAcaoSemanal]
+    total_itens: int
+
+
+@dataclass(frozen=True)
+class ItemEquipePapel:
+    """Uma linha do snapshot de Equipes e Papeis."""
+
+    papel: str
+    dono: str
+    key_user: str
+    eh_lideranca: bool = False
+
+
+@dataclass(frozen=True)
+class EquipesPapeis:
+    """Snapshot da coluna de data mais recente (com dados) de Equipes e Papeis."""
+
+    nome_aba: str
+    data_referencia: date | None
+    itens: list[ItemEquipePapel]
+    total_itens: int

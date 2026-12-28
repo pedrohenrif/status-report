@@ -16,7 +16,7 @@ from status_report.aplicacao.fila_clientes_calendario import (
     buscar_coordenadora_na_planilha,
     montar_clientes_dos_eventos,
 )
-from status_report.aplicacao.pipeline_diario import _processar_cliente
+from status_report.aplicacao.pipeline_diario import _processar_cliente_com_retry
 from status_report.configuracao import Configuracoes
 from status_report.dominio.modelos import ClienteFila, ResultadoExecucao
 from status_report.infraestrutura.autenticacao_google import (
@@ -122,7 +122,7 @@ def processar_clientes(
     for cliente in clientes:
         _log(log_fn, f"\nProcessando: {cliente.nome_curto}...")
         try:
-            resultado = _processar_cliente(
+            resultado = _processar_cliente_com_retry(
                 configuracoes=config,
                 servicos=servicos,
                 cliente=cliente,

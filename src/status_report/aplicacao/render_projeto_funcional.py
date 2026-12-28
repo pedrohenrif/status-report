@@ -26,8 +26,7 @@ from status_report.infraestrutura.repositorio_tabela_slide import (
     COR_VERMELHO,
     LayoutTabela,
     PlantaTabela,
-    requests_conteudo,
-    requests_estrutura,
+    executar_plantas,
 )
 
 _CABECALHOS = [
@@ -116,20 +115,7 @@ def renderizar_tabelas_projeto_funcional(
             )
         )
 
-    criacao: list[dict] = []
-    dimensoes: list[dict] = []
-    for planta in plantas:
-        reqs_criacao, reqs_dimensoes = requests_estrutura(planta)
-        criacao.extend(reqs_criacao)
-        dimensoes.extend(reqs_dimensoes)
-    _executar(slides, presentation_id, criacao)
-    _executar(slides, presentation_id, dimensoes)
-
-    # Fase 2: preencher textos e estilos (apos as tabelas existirem).
-    conteudo: list[dict] = []
-    for planta in plantas:
-        conteudo.extend(requests_conteudo(planta))
-    _executar(slides, presentation_id, conteudo)
+    executar_plantas(slides, presentation_id, plantas)
 
 
 def preparar_slides_projeto_funcional(
@@ -177,19 +163,7 @@ def preparar_slides_projeto_funcional(
             )
         )
 
-    criacao: list[dict] = []
-    dimensoes: list[dict] = []
-    for planta in plantas:
-        reqs_criacao, reqs_dimensoes = requests_estrutura(planta)
-        criacao.extend(reqs_criacao)
-        dimensoes.extend(reqs_dimensoes)
-    _executar(slides, presentation_id, criacao)
-    _executar(slides, presentation_id, dimensoes)
-
-    conteudo: list[dict] = []
-    for planta in plantas:
-        conteudo.extend(requests_conteudo(planta))
-    _executar(slides, presentation_id, conteudo)
+    executar_plantas(slides, presentation_id, plantas)
 
 
 _LINHAS_EXEMPLO = {

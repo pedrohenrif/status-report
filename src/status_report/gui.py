@@ -54,8 +54,8 @@ def _desenhar_arredondado(canvas: tk.Canvas, x1, y1, x2, y2, raio, **kw):
 class CartaoArredondado(tk.Canvas):
     """Container com cantos arredondados. Conteudo vai em ``.inner``."""
 
-    def __init__(self, master, *, raio=16, cor=COR_CARD, cor_fundo=COR_FUNDO,
-                 borda=COR_BORDA, expandir=False, padding=18):
+    def __init__(self, master, *, raio=22, cor=COR_CARD, cor_fundo=COR_FUNDO,
+                 borda=COR_BORDA, expandir=False, padding=20):
         super().__init__(master, bg=cor_fundo, highlightthickness=0, bd=0, height=60)
         self._raio = raio
         self._cor = cor
@@ -87,7 +87,7 @@ class CartaoArredondado(tk.Canvas):
 
 class BotaoArredondado(tk.Canvas):
     def __init__(self, master, texto, comando, *, cor, cor_hover,
-                 cor_texto=COR_CARD, raio=12, cor_fundo=COR_FUNDO,
+                 cor_texto=COR_CARD, raio=16, cor_fundo=COR_FUNDO,
                  pad_x=22, pad_y=11, tamanho=11, negrito=True):
         super().__init__(master, bg=cor_fundo, highlightthickness=0, bd=0)
         self._comando = comando
@@ -137,7 +137,7 @@ class BotaoArredondado(tk.Canvas):
 
 
 class CampoArredondado(tk.Canvas):
-    def __init__(self, master, variavel, *, largura_px=300, cor_fundo=COR_CARD, raio=10):
+    def __init__(self, master, variavel, *, largura_px=300, cor_fundo=COR_CARD, raio=14):
         super().__init__(master, bg=cor_fundo, highlightthickness=0, bd=0,
                          width=largura_px, height=40)
         self._raio = raio
@@ -173,23 +173,41 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Gerador de Status Report — GHR")
-        self.geometry("800x700")
-        self.minsize(740, 640)
+        self.geometry("920x780")
+        self.minsize(820, 700)
         self.configure(bg=COR_FUNDO)
+        self._logo_img: tk.PhotoImage | None = None
+        self._icone_img: tk.PhotoImage | None = None
+        self._definir_icone_janela()
 
         self._fila_log: queue.Queue[tuple[str, str]] = queue.Queue()
         self._clientes: list = []
         self._projetos_por_cliente: list[list] = []
         self._combos: list = []
         self._mapa_rotulo_proj: list[dict] = []
+        self._opcoes_vars: list[dict[str, tk.BooleanVar]] = []
         self._config = None
         self._servicos = None
-        self._logo_img: tk.PhotoImage | None = None
         self._ocupado = False
+        self._usuario = None
+        self._frame_login: tk.Frame | None = None
+        self._lbl_login_msg: tk.Label | None = None
+        self._campo_login_entry = None
 
-        self._construir_ui()
-        self._registrar_invalidacao()
+        self._configurar_estilo_ttk()
+        self._mostrar_tela_login()
         self._verificar_fila_log()
+
+    def _definir_icone_janela(self) -> None:
+        """Define a logo GHR como icone da janela (barra de titulo / taskbar)."""
+        icone = self._carregar_logo(altura_alvo=48)
+        if icone is None:
+            return
+        self._icone_img = icone
+        try:
+            self.iconphoto(True, icone)
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------------
     # Construcao da UI
@@ -229,14 +247,238 @@ class App(tk.Tk):
         self.option_add("*TCombobox*Listbox.font", (FONTE, 9))
         self.option_add("*TCombobox*Listbox.borderWidth", 0)
 
+        style.configure("GHR.TNotebook", background=COR_FUNDO, borderwidth=0)
+        style.configure(
+            "GHR.TNotebook.Tab",
+            background=COR_CAMPO,
+            foreground=COR_TEXTO_SUAVE,
+            padding=(16, 8),
+            font=(FONTE, 10, "bold"),
+        )
+        style.map(
+            "GHR.TNotebook.Tab",
+            background=[("selected", COR_CARD)],
+            foreground=[("selected", COR_PRIMARIA)],
+        )
+
+    def _mostrar_tela_login(self) -> None:
+        """Tela inicial: so o nome de usuario (sem senha). Exige Postgres/VPN."""
+        if self._frame_login is not None:
+            self._frame_login.destroy()
+
+        self._frame_login = tk.Frame(self, bg=COR_FUNDO)
+        self._frame_login.pack(fill="both", expand=True)
+
+        barra = tk.Frame(self._frame_login, bg=COR_PRIMARIA_ESC)
+        barra.pack(fill="x")
+        interno = tk.Frame(barra, bg=COR_PRIMARIA_ESC)
+        interno.pack(fill="x", padx=24, pady=16)
+        logo = self._carregar_logo()
+        if logo is not None:
+            self._logo_img = logo
+            tk.Label(interno, image=logo, bg=COR_PRIMARIA_ESC).pack(
+                side="left", padx=(0, 16)
+            )
+        textos = tk.Frame(interno, bg=COR_PRIMARIA_ESC)
+        textos.pack(side="left", anchor="w")
+        tk.Label(
+            textos,
+            text="Gerador de Status Report",
+            bg=COR_PRIMARIA_ESC,
+            fg=COR_CARD,
+            font=(FONTE, 18, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            textos,
+            text="Identifique-se para continuar",
+            bg=COR_PRIMARIA_ESC,
+            fg=COR_ACENTO,
+            font=(FONTE, 10),
+        ).pack(anchor="w")
+        tk.Frame(self._frame_login, bg=COR_ACENTO, height=3).pack(fill="x")
+
+        centro = tk.Frame(self._frame_login, bg=COR_FUNDO)
+        centro.pack(expand=True)
+
+        card = CartaoArredondado(centro, padding=28)
+        card.pack(padx=40, pady=40)
+        corpo = card.inner
+
+        tk.Label(
+            corpo,
+            text="Seu nome de usuário",
+            bg=COR_CARD,
+            fg=COR_TEXTO,
+            font=(FONTE, 13, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            corpo,
+            text="Informe o nome cadastrado pelo administrador. Não é necessária senha.\n"
+            "É preciso estar na VPN da GHR para validar o acesso.",
+            bg=COR_CARD,
+            fg=COR_TEXTO_SUAVE,
+            font=(FONTE, 9),
+            justify="left",
+        ).pack(anchor="w", pady=(6, 14))
+
+        self._var_login = tk.StringVar()
+        campo = CampoArredondado(corpo, self._var_login, largura_px=360)
+        campo.pack(anchor="w")
+        self._campo_login_entry = campo.entry
+        campo.entry.bind("<Return>", lambda _e: self._ao_entrar())
+
+        self._lbl_login_msg = tk.Label(
+            corpo,
+            text="",
+            bg=COR_CARD,
+            fg=FEED_ERRO,
+            font=(FONTE, 9),
+            wraplength=360,
+            justify="left",
+        )
+        self._lbl_login_msg.pack(anchor="w", pady=(12, 0))
+
+        self._btn_entrar = BotaoArredondado(
+            corpo,
+            "Entrar",
+            self._ao_entrar,
+            cor=COR_PRIMARIA,
+            cor_hover=COR_PRIMARIA_HOVER,
+            cor_fundo=COR_CARD,
+            pad_x=28,
+            pad_y=12,
+        )
+        self._btn_entrar.pack(anchor="w", pady=(16, 0))
+        campo.focus()
+
+    def _definir_msg_login(self, texto: str, *, erro: bool = True) -> None:
+        if self._lbl_login_msg is None:
+            return
+        self._lbl_login_msg.configure(
+            text=texto, fg=FEED_ERRO if erro else FEED_OK
+        )
+
+    def _ao_entrar(self) -> None:
+        nome = self._var_login.get().strip()
+        if not nome:
+            self._definir_msg_login("Digite seu nome de usuário.")
+            return
+        self._btn_entrar.definir_habilitado(False)
+        self._btn_entrar.definir_texto("Verificando...")
+        self._definir_msg_login("Conectando ao servidor (VPN)...", erro=False)
+        threading.Thread(target=self._login_em_thread, args=(nome,), daemon=True).start()
+
+    def _login_em_thread(self, nome: str) -> None:
+        from status_report.configuracao import carregar_configuracoes
+        from status_report.infraestrutura.repositorio_postgres import (
+            PostgresNaoConfigurado,
+            PostgresVpnIndisponivel,
+            UsuarioInativo,
+            UsuarioNaoEncontrado,
+            autenticar,
+            registrar_log,
+        )
+
+        config = None
+        try:
+            config = carregar_configuracoes()
+            if not config.postgres_configurado():
+                raise PostgresNaoConfigurado(
+                    "PostgreSQL não configurado. Preencha POSTGRES_* no .env."
+                )
+            usuario = autenticar(config, nome)
+            self.after(0, lambda: self._apos_login_ok(config, usuario))
+        except PostgresVpnIndisponivel as e:
+            self.after(0, lambda m=str(e): self._apos_login_erro(m))
+        except PostgresNaoConfigurado as e:
+            self.after(0, lambda m=str(e): self._apos_login_erro(m))
+        except (UsuarioNaoEncontrado, UsuarioInativo) as e:
+            if config is not None:
+                try:
+                    registrar_log(
+                        config,
+                        nome_usuario=nome,
+                        acao="login",
+                        detalhe=str(e),
+                        sucesso=False,
+                    )
+                except Exception:
+                    pass
+            self.after(0, lambda m=str(e): self._apos_login_erro(m))
+        except Exception as e:
+            msg = str(e)
+            baixa = msg.lower()
+            if any(
+                t in baixa
+                for t in ("timeout", "could not connect", "connection refused", "vpn")
+            ):
+                msg = (
+                    "Não foi possível conectar ao PostgreSQL. "
+                    "Verifique se a VPN da GHR está conectada e tente novamente."
+                )
+            self.after(0, lambda m=msg: self._apos_login_erro(m))
+
+    def _apos_login_erro(self, mensagem: str) -> None:
+        self._btn_entrar.definir_habilitado(True)
+        self._btn_entrar.definir_texto("Entrar")
+        self._definir_msg_login(mensagem, erro=True)
+
+    def _apos_login_ok(self, config, usuario) -> None:
+        self._config = config
+        self._usuario = usuario
+        if self._frame_login is not None:
+            self._frame_login.destroy()
+            self._frame_login = None
+        self._construir_ui()
+        self._registrar_invalidacao()
+        self._log(
+            f"Olá, {usuario.nome_exibicao}! Acesso liberado.",
+            "ok",
+        )
+
     def _construir_ui(self) -> None:
-        self._configurar_estilo_ttk()
         self._construir_cabecalho()
-        corpo = tk.Frame(self, bg=COR_FUNDO)
-        corpo.pack(fill="both", expand=True, padx=24, pady=(18, 22))
+
+        notebook = ttk.Notebook(self, style="GHR.TNotebook")
+        notebook.pack(fill="both", expand=True, padx=18, pady=(14, 18))
+
+        aba_gerar = tk.Frame(notebook, bg=COR_FUNDO)
+        aba_ajuda = tk.Frame(notebook, bg=COR_FUNDO)
+        notebook.add(aba_gerar, text="  Gerar  ")
+        notebook.add(aba_ajuda, text="  Passo a passo  ")
+
+        corpo = tk.Frame(aba_gerar, bg=COR_FUNDO)
+        corpo.pack(fill="both", expand=True, padx=10, pady=(10, 8))
         self._construir_formulario(corpo)
         self._construir_clientes(corpo)
         self._construir_acompanhamento(corpo)
+        self._construir_passo_a_passo(aba_ajuda)
+
+        if self._usuario is not None:
+            aba_cadastros = tk.Frame(notebook, bg=COR_FUNDO)
+            notebook.add(aba_cadastros, text="  Cadastros  ")
+            from status_report.gui_cadastros import construir_aba_cadastros
+
+            construir_aba_cadastros(
+                aba_cadastros,
+                config=self._config,
+                usuario=self._usuario,
+                log_fn=self._log,
+                after=self.after,
+            )
+
+            if self._usuario.papel == "admin":
+                aba_admin = tk.Frame(notebook, bg=COR_FUNDO)
+                notebook.add(aba_admin, text="  Admin  ")
+                from status_report.gui_admin import construir_aba_admin
+
+                construir_aba_admin(
+                    aba_admin,
+                    config=self._config,
+                    usuario=self._usuario,
+                    log_fn=self._log,
+                    after=self.after,
+                )
 
     def _construir_cabecalho(self) -> None:
         barra = tk.Frame(self, bg=COR_PRIMARIA_ESC)
@@ -253,7 +495,10 @@ class App(tk.Tk):
         textos.pack(side="left", anchor="w")
         tk.Label(textos, text="Gerador de Status Report", bg=COR_PRIMARIA_ESC,
                  fg=COR_CARD, font=(FONTE, 18, "bold")).pack(anchor="w")
-        tk.Label(textos, text="GHR Tech · Automação de Relatórios", bg=COR_PRIMARIA_ESC,
+        sub = "GHR Tech · Automação de Relatórios"
+        if self._usuario is not None:
+            sub = f"{self._usuario.nome_exibicao} · {self._usuario.papel}"
+        tk.Label(textos, text=sub, bg=COR_PRIMARIA_ESC,
                  fg=COR_ACENTO, font=(FONTE, 10)).pack(anchor="w")
 
         tk.Frame(self, bg=COR_ACENTO, height=3).pack(fill="x")
@@ -268,22 +513,31 @@ class App(tk.Tk):
 
         tk.Label(grade, text="COORDENADORA", bg=COR_CARD, font=(FONTE, 8, "bold"),
                  fg=COR_TEXTO_SUAVE).grid(row=0, column=0, sticky="w")
-        self._var_coordenadora = tk.StringVar()
+        nome_padrao = ""
+        if self._usuario is not None:
+            nome_padrao = self._usuario.nome_exibicao or self._usuario.nome_usuario
+        self._var_coordenadora = tk.StringVar(value=nome_padrao)
         campo_coord = CampoArredondado(grade, self._var_coordenadora, largura_px=320)
         campo_coord.grid(row=1, column=0, pady=(4, 0), sticky="w")
-        campo_coord.focus()
+        # Coordenadora: nome vem do login. Admin pode alterar para testes.
+        if self._usuario is None or self._usuario.papel != "admin":
+            campo_coord.entry.configure(state="readonly")
 
         tk.Label(grade, text="DATA (DD/MM/AAAA)", bg=COR_CARD, font=(FONTE, 8, "bold"),
                  fg=COR_TEXTO_SUAVE).grid(row=0, column=1, sticky="w", padx=(18, 0))
         self._var_data = tk.StringVar(value=date.today().strftime("%d/%m/%Y"))
         campo_data = CampoArredondado(grade, self._var_data, largura_px=150)
         campo_data.grid(row=1, column=1, pady=(4, 0), padx=(18, 0), sticky="w")
+        if self._usuario is not None and self._usuario.papel == "admin":
+            campo_coord.focus()
+        else:
+            campo_data.focus()
 
         btn_hoje = BotaoArredondado(
             grade, "Hoje",
             lambda: self._var_data.set(date.today().strftime("%d/%m/%Y")),
             cor=COR_CAMPO, cor_hover=COR_BORDA, cor_texto=COR_TEXTO,
-            cor_fundo=COR_CARD, raio=10, pad_x=14, pad_y=9, tamanho=9, negrito=False,
+            cor_fundo=COR_CARD, raio=14, pad_x=14, pad_y=9, tamanho=9, negrito=False,
         )
         btn_hoje.grid(row=1, column=2, padx=(8, 0), pady=(4, 0), sticky="w")
 
@@ -349,6 +603,170 @@ class App(tk.Tk):
             self._feed.tag_config(chave + "_i", foreground=cor)
         self._feed.tag_config("sub", foreground=FEED_INFO, lmargin1=26, lmargin2=40)
 
+    def _construir_passo_a_passo(self, pai: tk.Frame) -> None:
+        from status_report.conteudo_passo_a_passo import (
+            CHECKLIST,
+            O_QUE_GERA,
+            PASSOS,
+            PROBLEMAS,
+        )
+
+        card = CartaoArredondado(pai, expandir=True, padding=14)
+        card.pack(fill="both", expand=True, padx=10, pady=10)
+        corpo = card.inner
+
+        tk.Label(
+            corpo,
+            text="Como gerar o Status Report",
+            bg=COR_CARD,
+            fg=COR_TEXTO,
+            font=(FONTE, 13, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=4, pady=(2, 2))
+        tk.Label(
+            corpo,
+            text=(
+                "Siga os passos na ordem. Use a checklist antes de gerar "
+                "e consulte os problemas comuns se algo falhar."
+            ),
+            bg=COR_CARD,
+            fg=COR_TEXTO_SUAVE,
+            font=(FONTE, 9),
+            anchor="w",
+            wraplength=740,
+            justify="left",
+        ).pack(fill="x", padx=4, pady=(0, 10))
+
+        moldura = tk.Frame(corpo, bg=COR_CARD)
+        moldura.pack(fill="both", expand=True, padx=2)
+        canvas = tk.Canvas(moldura, bg=COR_CARD, highlightthickness=0, bd=0)
+        scroll = tk.Scrollbar(moldura, command=canvas.yview, width=12,
+                              relief="flat", bd=0, troughcolor=COR_CARD)
+        interno = tk.Frame(canvas, bg=COR_CARD)
+        win = canvas.create_window((0, 0), window=interno, anchor="nw")
+        canvas.configure(yscrollcommand=scroll.set)
+
+        def _ao_interno(_e=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _ao_canvas(e):
+            canvas.itemconfigure(win, width=e.width)
+
+        interno.bind("<Configure>", _ao_interno)
+        canvas.bind("<Configure>", _ao_canvas)
+
+        def _rolar_mouse(evento):
+            canvas.yview_scroll(int(-1 * (evento.delta / 120)), "units")
+            return "break"
+
+        def _ativar_scroll(_e=None):
+            canvas.bind_all("<MouseWheel>", _rolar_mouse)
+
+        def _desativar_scroll(_e=None):
+            canvas.unbind_all("<MouseWheel>")
+
+        canvas.bind("<Enter>", _ativar_scroll)
+        canvas.bind("<Leave>", _desativar_scroll)
+        interno.bind("<Enter>", _ativar_scroll)
+        interno.bind("<Leave>", _desativar_scroll)
+
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        for passo in PASSOS:
+            bloco = tk.Frame(interno, bg=COR_CAMPO, highlightthickness=1,
+                             highlightbackground=COR_BORDA)
+            bloco.pack(fill="x", pady=(0, 8), padx=2)
+            tk.Label(
+                bloco,
+                text=passo["titulo"],
+                bg=COR_CAMPO,
+                fg=COR_PRIMARIA,
+                font=(FONTE, 10, "bold"),
+                anchor="w",
+                justify="left",
+            ).pack(fill="x", padx=12, pady=(10, 4))
+            tk.Label(
+                bloco,
+                text=passo["corpo"],
+                bg=COR_CAMPO,
+                fg=COR_TEXTO,
+                font=(FONTE, 9),
+                anchor="w",
+                justify="left",
+                wraplength=720,
+            ).pack(fill="x", padx=12, pady=(0, 10))
+
+        tk.Label(
+            interno,
+            text="Checklist rápido",
+            bg=COR_CARD,
+            fg=COR_TEXTO,
+            font=(FONTE, 11, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=4, pady=(8, 6))
+        for item in CHECKLIST:
+            tk.Label(
+                interno,
+                text=f"☐  {item}",
+                bg=COR_CARD,
+                fg=COR_TEXTO,
+                font=(FONTE, 9),
+                anchor="w",
+                justify="left",
+                wraplength=720,
+            ).pack(fill="x", padx=8, pady=1)
+
+        tk.Label(
+            interno,
+            text="O que o relatório pode gerar",
+            bg=COR_CARD,
+            fg=COR_TEXTO,
+            font=(FONTE, 11, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=4, pady=(14, 6))
+        for item in O_QUE_GERA:
+            tk.Label(
+                interno,
+                text=f"•  {item}",
+                bg=COR_CARD,
+                fg=COR_TEXTO,
+                font=(FONTE, 9),
+                anchor="w",
+                justify="left",
+                wraplength=720,
+            ).pack(fill="x", padx=8, pady=1)
+
+        tk.Label(
+            interno,
+            text="Problemas comuns",
+            bg=COR_CARD,
+            fg=COR_TEXTO,
+            font=(FONTE, 11, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=4, pady=(14, 6))
+        for situacao, solucao in PROBLEMAS:
+            bloco = tk.Frame(interno, bg=COR_CARD)
+            bloco.pack(fill="x", padx=4, pady=(0, 6))
+            tk.Label(
+                bloco,
+                text=situacao,
+                bg=COR_CARD,
+                fg=COR_PRIMARIA,
+                font=(FONTE, 9, "bold"),
+                anchor="w",
+            ).pack(fill="x")
+            tk.Label(
+                bloco,
+                text=solucao,
+                bg=COR_CARD,
+                fg=COR_TEXTO_SUAVE,
+                font=(FONTE, 9),
+                anchor="w",
+                justify="left",
+                wraplength=720,
+            ).pack(fill="x")
+
     # ------------------------------------------------------------------
     # Painel de clientes
     # ------------------------------------------------------------------
@@ -361,6 +779,7 @@ class App(tk.Tk):
         self._limpar_container_clientes()
         self._combos = []
         self._mapa_rotulo_proj = []
+        self._opcoes_vars = []
         self._lbl_contador.pack_forget()
         tk.Label(
             self._clientes_container,
@@ -373,6 +792,7 @@ class App(tk.Tk):
         self._limpar_container_clientes()
         self._combos = []
         self._mapa_rotulo_proj = []
+        self._opcoes_vars = []
         self._lbl_contador.config(text=f"{len(clientes)}")
         self._lbl_contador.pack(side="left", padx=(10, 0))
 
@@ -381,9 +801,12 @@ class App(tk.Tk):
 
     def _render_linha_cliente(self, cliente, projetos: list) -> None:
         card = CartaoArredondado(self._clientes_container, cor=COR_CAMPO,
-                                 raio=12, padding=10)
+                                 raio=18, padding=12)
         card.pack(fill="x", pady=3)
-        row = card.inner
+        corpo = card.inner
+
+        row = tk.Frame(corpo, bg=COR_CAMPO)
+        row.pack(fill="x")
 
         tk.Label(row, text="●", bg=COR_CAMPO, fg=COR_ACENTO,
                  font=(FONTE, 10)).pack(side="left", padx=(2, 8))
@@ -416,6 +839,56 @@ class App(tk.Tk):
                      font=(FONTE, 9, "italic")).pack(anchor="w")
             self._combos.append(None)
             self._mapa_rotulo_proj.append({})
+
+        slides = tk.Frame(corpo, bg=COR_CAMPO)
+        slides.pack(fill="x", pady=(8, 0))
+        tk.Label(
+            slides, text="SLIDES", bg=COR_CAMPO, fg=COR_TEXTO_SUAVE,
+            font=(FONTE, 8, "bold"),
+        ).pack(anchor="w")
+        linha_chk = tk.Frame(slides, bg=COR_CAMPO)
+        linha_chk.pack(anchor="w", pady=(2, 0))
+        linha_chk2 = tk.Frame(slides, bg=COR_CAMPO)
+        linha_chk2.pack(anchor="w", pady=(2, 0))
+        vars_op = {
+            "indice": tk.BooleanVar(value=True),
+            "controle_horas": tk.BooleanVar(value=True),
+            "cronograma": tk.BooleanVar(value=True),
+            "projeto_funcional": tk.BooleanVar(value=True),
+            "assuntos_gerais": tk.BooleanVar(value=True),
+            "alvos": tk.BooleanVar(value=True),
+            "gestao_riscos": tk.BooleanVar(value=True),
+            "acoes_semanais": tk.BooleanVar(value=True),
+            "equipes_papeis": tk.BooleanVar(value=True),
+        }
+        opcoes_linha1 = (
+            ("indice", "Índice"),
+            ("controle_horas", "Controle de Horas"),
+            ("cronograma", "Cronograma"),
+            ("projeto_funcional", "Projeto Funcional"),
+            ("assuntos_gerais", "Assuntos gerais"),
+        )
+        opcoes_linha2 = (
+            ("alvos", "Alvos"),
+            ("gestao_riscos", "Gestão de riscos"),
+            ("acoes_semanais", "Ações semanais"),
+            ("equipes_papeis", "Equipes e papéis"),
+        )
+        for pai_chk, pares in ((linha_chk, opcoes_linha1), (linha_chk2, opcoes_linha2)):
+            for chave, rotulo in pares:
+                tk.Checkbutton(
+                    pai_chk,
+                    text=rotulo,
+                    variable=vars_op[chave],
+                    bg=COR_CAMPO,
+                    fg=COR_TEXTO,
+                    activebackground=COR_CAMPO,
+                    activeforeground=COR_TEXTO,
+                    selectcolor=COR_CARD,
+                    font=(FONTE, 9),
+                    anchor="w",
+                ).pack(side="left", padx=(0, 14))
+        self._opcoes_vars.append(vars_op)
 
     def _preselecionar_projeto(self, combo, cliente, projetos: list) -> None:
         codigo = self._codigo_negocio(cliente.cliente_id_completo)
@@ -473,8 +946,31 @@ class App(tk.Tk):
         self._btn_buscar.definir_habilitado(False)
         self._btn_buscar.definir_texto("Procurando...")
 
+        self._registrar_acao(
+            "buscar_clientes",
+            f"{coordenadora} | {data.strftime('%d/%m/%Y')}",
+        )
         threading.Thread(target=self._buscar_em_thread,
                          args=(coordenadora, data), daemon=True).start()
+
+    def _registrar_acao(
+        self, acao: str, detalhe: str = "", *, sucesso: bool = True
+    ) -> None:
+        if self._config is None or self._usuario is None:
+            return
+        from status_report.infraestrutura.repositorio_postgres import registrar_log
+
+        try:
+            registrar_log(
+                self._config,
+                nome_usuario=self._usuario.nome_usuario,
+                acao=acao,
+                detalhe=detalhe or None,
+                usuario_id=self._usuario.id,
+                sucesso=sucesso,
+            )
+        except Exception:
+            pass
 
     def _buscar_em_thread(self, coordenadora: str, data: date) -> None:
         clientes: list = []
@@ -488,10 +984,17 @@ class App(tk.Tk):
                 construir_servicos_google,
             )
 
-            self._config = carregar_configuracoes()
+            # Mantém config do login; recarrega so se necessario
+            if self._config is None:
+                self._config = carregar_configuracoes()
 
             # 1) O banco e a primeira coisa a verificar.
             if not self._verificar_banco():
+                self._registrar_acao(
+                    "buscar_clientes",
+                    "falha conexao Oracle/VPN",
+                    sucesso=False,
+                )
                 return
 
             mapa_clientes = self._carregar_mapa_clientes()
@@ -505,8 +1008,13 @@ class App(tk.Tk):
             )
             clientes = self._resolver_nr_seq_cliente(clientes, mapa_clientes)
             projetos_por_cliente = self._buscar_projetos(clientes)
+            self._registrar_acao(
+                "buscar_clientes_ok",
+                f"{len(clientes)} cliente(s)",
+            )
         except Exception as e:
             self._log(f"Algo deu errado: {e}", "erro")
+            self._registrar_acao("buscar_clientes", str(e), sucesso=False)
         finally:
             self.after(0, lambda: self._apos_busca(clientes, projetos_por_cliente))
 
@@ -598,8 +1106,11 @@ class App(tk.Tk):
         if clientes:
             self._render_clientes(clientes, projetos_por_cliente)
             self._btn_gerar.definir_habilitado(True)
-            self._log("Escolha o projeto de cada cliente e clique em “Gerar Status Reports”.",
-                      "info")
+            self._log(
+                "Escolha o projeto, marque os slides desejados e clique em "
+                "“Gerar Status Reports”.",
+                "info",
+            )
         else:
             self._render_placeholder_clientes(
                 getattr(self, "_placeholder_vazio",
@@ -616,17 +1127,30 @@ class App(tk.Tk):
             return
 
         clientes = self._clientes_com_projeto_escolhido()
+        clientes = self._pedir_assuntos_gerais(clientes)
+        if clientes is None:
+            self._log("Geração cancelada.", "aviso")
+            return
 
         self._ocupado = True
         self._btn_gerar.definir_habilitado(False)
         self._btn_gerar.definir_texto("Gerando...")
         self._btn_buscar.definir_habilitado(False)
 
+        nomes = ", ".join(c.nome_curto for c in clientes[:8])
+        if len(clientes) > 8:
+            nomes += f" (+{len(clientes) - 8})"
+        self._registrar_acao(
+            "gerar_status_report",
+            f"{data.strftime('%d/%m/%Y')} | {len(clientes)} cliente(s): {nomes}",
+        )
         threading.Thread(target=self._gerar_em_thread,
                          args=(clientes, data), daemon=True).start()
 
     def _clientes_com_projeto_escolhido(self) -> list:
-        """Aplica em cada ClienteFila o projeto selecionado no combo (se houver)."""
+        """Aplica projeto selecionado e opções de slides em cada ClienteFila."""
+        from status_report.dominio.modelos import OpcoesSlides
+
         clientes: list = []
         for i, cliente in enumerate(self._clientes):
             combo = self._combos[i] if i < len(self._combos) else None
@@ -640,8 +1164,129 @@ class App(tk.Tk):
                     nome_projeto=projeto.titulo,
                     cliente_id_completo=projeto.titulo,
                 )
+            vars_op = self._opcoes_vars[i] if i < len(self._opcoes_vars) else {}
+
+            def _flag(chave: str, padrao: bool = True) -> bool:
+                var = vars_op.get(chave)
+                return bool(var.get()) if var is not None else padrao
+
+            opcoes = OpcoesSlides(
+                indice=_flag("indice"),
+                controle_horas=_flag("controle_horas"),
+                cronograma=_flag("cronograma"),
+                projeto_funcional=_flag("projeto_funcional"),
+                assuntos_gerais=_flag("assuntos_gerais"),
+                alvos=_flag("alvos"),
+                gestao_riscos=_flag("gestao_riscos"),
+                acoes_semanais=_flag("acoes_semanais"),
+                equipes_papeis=_flag("equipes_papeis"),
+            )
+            cliente = replace(cliente, opcoes_slides=opcoes)
             clientes.append(cliente)
         return clientes
+
+    def _pedir_assuntos_gerais(self, clientes: list) -> list | None:
+        """Popup para colar Assuntos gerais dos clientes com o slide marcado.
+
+        Retorna a lista atualizada, ou None se a coordenadora cancelar.
+        """
+        alvos = [c for c in clientes if c.opcoes_slides.assuntos_gerais]
+        if not alvos:
+            return clientes
+
+        dialogo = tk.Toplevel(self)
+        dialogo.title("Assuntos gerais")
+        dialogo.configure(bg=COR_FUNDO)
+        dialogo.transient(self)
+        dialogo.grab_set()
+        dialogo.geometry("640x480")
+        dialogo.minsize(520, 360)
+
+        tk.Label(
+            dialogo,
+            text="Cole os Assuntos gerais de cada cliente",
+            bg=COR_FUNDO,
+            fg=COR_TEXTO,
+            font=(FONTE, 12, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(
+            dialogo,
+            text=(
+                "O texto colado vai para o slide Assuntos gerais. "
+                "Deixe em branco para omitir o slide daquele cliente."
+            ),
+            bg=COR_FUNDO,
+            fg=COR_TEXTO_SUAVE,
+            font=(FONTE, 9),
+            wraplength=580,
+            justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 10))
+
+        nb = ttk.Notebook(dialogo, style="GHR.TNotebook")
+        textos: dict[str, tk.Text] = {}
+        for cliente in alvos:
+            chave = f"{cliente.nome_curto}|{cliente.nr_seq_proj}|{cliente.cliente_id_completo}"
+            frame = tk.Frame(nb, bg=COR_CARD)
+            nb.add(frame, text=f"  {cliente.nome_curto}  ")
+            txt = tk.Text(
+                frame,
+                wrap="word",
+                font=(FONTE, 10),
+                bg=COR_CAMPO,
+                fg=COR_TEXTO,
+                relief="flat",
+                padx=10,
+                pady=10,
+            )
+            txt.pack(fill="both", expand=True, padx=8, pady=8)
+            if cliente.assuntos_gerais:
+                txt.insert("1.0", cliente.assuntos_gerais)
+            textos[chave] = txt
+
+        resultado: dict[str, list | None] = {"valor": None}
+
+        def confirmar() -> None:
+            atualizados = []
+            mapa_texto = {
+                f"{c.nome_curto}|{c.nr_seq_proj}|{c.cliente_id_completo}": textos[
+                    f"{c.nome_curto}|{c.nr_seq_proj}|{c.cliente_id_completo}"
+                ].get("1.0", "end").strip()
+                for c in alvos
+            }
+            for cliente in clientes:
+                chave = f"{cliente.nome_curto}|{cliente.nr_seq_proj}|{cliente.cliente_id_completo}"
+                if chave in mapa_texto:
+                    cliente = replace(cliente, assuntos_gerais=mapa_texto[chave])
+                atualizados.append(cliente)
+            resultado["valor"] = atualizados
+            dialogo.destroy()
+
+        def cancelar() -> None:
+            resultado["valor"] = None
+            dialogo.destroy()
+
+        # Pack da barra ANTES do notebook (side=bottom) para os botoes
+        # nao sumirem quando o Text/Notebook expandem.
+        barra = tk.Frame(dialogo, bg=COR_FUNDO)
+        barra.pack(side="bottom", fill="x", padx=18, pady=(8, 16))
+        BotaoArredondado(
+            barra, "Cancelar", cancelar,
+            cor=COR_DESABILITADO, cor_hover="#9AA8B8",
+            cor_texto=COR_TEXTO, cor_fundo=COR_FUNDO,
+            pad_x=14, pad_y=8, tamanho=10,
+        ).pack(side="right", padx=(8, 0))
+        BotaoArredondado(
+            barra, "Continuar geração", confirmar,
+            cor=COR_SUCESSO, cor_hover=COR_SUCESSO_HOVER,
+            cor_fundo=COR_FUNDO, pad_x=16, pad_y=8, tamanho=10,
+        ).pack(side="right")
+
+        nb.pack(fill="both", expand=True, padx=18, pady=(0, 0))
+
+        dialogo.protocol("WM_DELETE_WINDOW", cancelar)
+        dialogo.bind("<Escape>", lambda _e: cancelar())
+        self.wait_window(dialogo)
+        return resultado["valor"]
 
     def _gerar_em_thread(self, clientes: list, data: date) -> None:
         resultados: list = []
@@ -658,6 +1303,7 @@ class App(tk.Tk):
             )
         except Exception as e:
             self._log(f"Algo deu errado: {e}", "erro")
+            self._registrar_acao("gerar_status_report", str(e), sucesso=False)
         finally:
             self.after(0, lambda: self._apos_geracao(resultados))
 
@@ -671,6 +1317,10 @@ class App(tk.Tk):
                 for caminho in resultado.caminhos_locais:
                     rotulo = "PDF" if caminho.lower().endswith(".pdf") else "PowerPoint"
                     self._log(f"{rotulo} salvo em: {caminho}", "ok")
+            self._registrar_acao(
+                "gerar_status_report_ok",
+                f"{sucessos}/{len(resultados)} sucesso(s)",
+            )
         self._btn_gerar.definir_texto("Gerar Status Reports")
         self._btn_buscar.definir_habilitado(True)
         self._btn_gerar.definir_habilitado(bool(self._clientes))
@@ -703,6 +1353,8 @@ class App(tk.Tk):
         self._feed.configure(state="disabled")
 
     def _inserir_feed(self, msg: str, tag: str) -> None:
+        if not hasattr(self, "_feed") or self._feed is None:
+            return
         self._feed.configure(state="normal")
         for linha in msg.split("\n"):
             texto = linha.strip()

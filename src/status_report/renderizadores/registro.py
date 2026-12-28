@@ -11,11 +11,15 @@ manter a ordem dos slides do template para clareza.
 from __future__ import annotations
 
 from status_report.renderizadores.protocolo import RenderizadorSlide
+from status_report.renderizadores.slide_assuntos_gerais import (
+    RenderizadorAssuntosGerais,
+)
 from status_report.renderizadores.slide_capa import RenderizadorCapa
 from status_report.renderizadores.slide_fechamento import RenderizadorFechamento
 
 
 RENDERIZADORES_ATIVOS: list[RenderizadorSlide] = [
     RenderizadorCapa(),
+    RenderizadorAssuntosGerais(),
     RenderizadorFechamento(),
 ]

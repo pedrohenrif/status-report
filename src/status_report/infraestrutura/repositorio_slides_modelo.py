@@ -2,7 +2,7 @@
 
 Em vez de editar slides por indice fixo (5, 6, 7...), o template mantem
 "slides-modelo" identificados por um marcador de texto, por exemplo
-``{{MODELO_CONTROLE_HORAS}}``. O pipeline entao:
+``{{MODELO_CONTROLE_HORAS}}``, ``{{MODELO_CRONOGRAMA}}``. O pipeline entao:
 
 1. localiza o slide-modelo pelo marcador;
 2. duplica quantas copias precisar (uma por projeto/analista/etc.);

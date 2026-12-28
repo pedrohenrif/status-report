@@ -38,9 +38,9 @@ Cruza com aba Clientes + usa ID completo do título do evento na capa
 Para cada cliente encontrado:
     ├── Copia template do Slides para pasta de saída (subpasta com data)
     ├── Substitui placeholders (capa, fechamento, quantidades)
-    ├── Busca link da planilha de Projeto Funcional (aba Projetos_Funcionais)
+    ├── Busca link da planilha de Projeto Funcional (cadastro no Postgres)
     ├── Lê e filtra itens por status
-    ├── Monta tabelas nos slides 6, 7 e 8
+    ├── Monta tabelas nos slides de Projeto Funcional
     └── Publica apresentação na pasta de saída
 ```
 
@@ -84,7 +84,8 @@ src/status_report/
 │   ├── repositorio_drive.py     # Cópia, subpastas, links no Drive
 │   ├── repositorio_apresentacao.py # replaceAllText no Slides
 │   ├── repositorio_clientes.py  # Aba Clientes (cadastro centralizado)
-│   ├── repositorio_indice_projetos.py # Aba Projetos_Funcionais (projeto → link)
+│   ├── repositorio_cadastros.py # Cadastros no Postgres (ex.: link PF)
+│   ├── repositorio_postgres.py  # Usuarios, logs e schema
 │   ├── repositorio_projeto_funcional.py # Leitura da planilha PF (Sheets ou Excel)
 │   └── repositorio_tabela_slide.py  # Criação/estilização de tabelas no Slides
 │
@@ -147,30 +148,28 @@ Cadastro centralizado de clientes. Usada pelo CLI (fila do dia) e pela GUI (cruz
 
 Intervalo configurado: `GOOGLE_CLIENTS_RANGE=Clientes!A2:F`
 
-#### Aba `Projetos_Funcionais`
+#### Cadastro de Projeto Funcional (Postgres / aba Cadastros do app)
 
-Índice que mapeia cada projeto ao link da sua planilha de Projeto Funcional.
+O índice projeto → link **não vem mais do Sheets**. Fica em `sr_cadastro_projeto_funcional`, editável na aba **Cadastros** do app.
 
-| Coluna | Campo | Exemplo |
-|--------|-------|---------|
-| A | id_projeto | `ID: 0078-25-HONORP SUPCON` |
-| B | link_planilha | `https://docs.google.com/spreadsheets/d/...` |
+| Campo | Exemplo |
+|--------|---------|
+| codigo_projeto | `0078-25` |
+| id_projeto | `ID: 0078-25-HONORP SUPCON` |
+| link_planilha | `https://docs.google.com/spreadsheets/d/...` |
+| coordenadora | `Jordana` |
 
-O casamento é feito pelo **código do projeto** (`0078-25`), não pelo código do cliente (`131`). Um mesmo cliente pode ter vários projetos.
+Importação única a partir da planilha antiga:
 
-Intervalo configurado: `GOOGLE_PROJECTS_INDEX_RANGE=Projetos_Funcionais!A1:B300`
-
-#### Aba `Agenda da Semana` (futuro)
-
-Reservada para extração de dados adicionais dos slides.
-
-Intervalo configurado: `GOOGLE_DATA_RANGE=Agenda da Semana!A1:G200`
+```bash
+python scripts/importar_projetos_funcionais_sheets.py
+```
 
 ---
 
 ### Planilha de Projeto Funcional (por cliente)
 
-Cada projeto tem sua própria planilha, linkada na aba `Projetos_Funcionais`. O arquivo pode ser:
+Cada projeto tem sua própria planilha, linkada no cadastro do app. O arquivo pode ser:
 
 - **Google Sheets nativo** — lido via Sheets API.
 - **Excel (.xlsx) no Drive** — baixado via Drive API e lido com `openpyxl`.
@@ -245,8 +244,9 @@ As tabelas são criadas via Slides API (não são screenshots). O sistema remove
 
 ```
 Pasta de saída (GOOGLE_OUTPUT_FOLDER_ID)
-└── 2026-05-14/                    ← subpasta com a data do dia
-    └── Status Report - 131 - GHR - 2026-05-14
+└── Jordana/                       ← pasta da coordenadora (criada se não existir)
+    └── 2026-05-14/                ← subpasta com a data do dia
+        └── Status Report - 131 - GHR - 2026-05-14
 ```
 
 A apresentação é salva como **Google Slides nativo** (não PDF/PPTX exportado), para evitar limitações de tamanho da API.
@@ -298,8 +298,7 @@ https://www.googleapis.com/auth/calendar.readonly
 | `GOOGLE_OUTPUT_FOLDER_ID` | Pasta de saída no Drive (Shared Drive) |
 | `GOOGLE_COORD_RANGE` | Intervalo da aba `Coord_Status_Report` |
 | `GOOGLE_CLIENTS_RANGE` | Intervalo da aba `Clientes` |
-| `GOOGLE_DATA_RANGE` | Intervalo da aba `Agenda da Semana` |
-| `GOOGLE_PROJECTS_INDEX_RANGE` | Intervalo da aba `Projetos_Funcionais` |
+| `POSTGRES_*` | Host/DB/usuário do Postgres (cadastros, login, logs) |
 | `TIMEZONE` | Fuso horário (padrão: `America/Sao_Paulo`) |
 | `RUN_ONLY_WEEKDAYS` | `true` para rodar apenas seg–sex |
 | `DRY_RUN` | `true` para validar sem gerar arquivos |
@@ -326,14 +325,17 @@ Copie `.env.example` para `.env` e preencha os IDs.
 
 ### 3. Interface gráfica (coordenadora)
 
-```bash
-poetry run python -m status_report.gui
+No Windows (caminho com acento), use:
+
+```powershell
+$env:PYTHONUTF8=1
+.\.venv\Scripts\python.exe -m status_report.gui
 ```
 
 Na tela:
-1. Digite o nome da coordenadora (exatamente como na planilha).
-2. Informe a data (ou use o botão **Hoje**).
-3. Clique em **Gerar Status Reports**.
+1. Faça login com o nome de usuário (VPN + Postgres).
+2. Confira a aba **Cadastros** (Projeto Funcional já importado).
+3. Em **Gerar**: data → Buscar clientes → selecionar projeto → Gerar.
 
 ### 4. CLI (agendamento / testes)
 
@@ -359,7 +361,7 @@ poetry run python -m status_report.main --date 2026-05-14
 |--------|-----------|
 | `scripts/verificar_pre_execucao.py` | Valida acessos (fila, template, pasta) |
 | `scripts/listar_abas.py` | Lista abas da planilha principal |
-| `scripts/inspecionar_indice_projetos.py` | Mostra conteúdo da aba `Projetos_Funcionais` |
+| `scripts/importar_projetos_funcionais_sheets.py` | Importa índice antigo do Sheets → Postgres |
 | `scripts/inspecionar_template.py` | Lista slides e elementos do template |
 | `scripts/testar_projeto_funcional.py` | Testa leitura + filtragem da planilha PF |
 | `scripts/preparar_slides_pf.py` | Limpa slides 6/7/8 e insere tabelas de exemplo para preparar o template |
@@ -374,7 +376,7 @@ poetry run python scripts/verificar_pre_execucao.py
 poetry run python scripts/testar_projeto_funcional.py
 poetry run python scripts/preparar_slides_pf.py
 poetry run python scripts/testar_slides_projeto.py
-poetry run python scripts/inspecionar_indice_projetos.py
+python scripts/importar_projetos_funcionais_sheets.py --dry-run
 ```
 
 ---
@@ -387,7 +389,7 @@ poetry run python scripts/inspecionar_indice_projetos.py
 | E-mail vazio na planilha | Aviso para preencher coluna G |
 | Nenhum evento no Calendar | Aviso claro com a data consultada |
 | Evento sem match na planilha | Explica formato esperado do título |
-| Projeto não encontrado no índice | Gera capa/fechamento; tabelas PF ficam vazias |
+| Projeto não encontrado no cadastro PF | Gera capa/fechamento; tabelas PF ficam vazias |
 | Falha na leitura da planilha PF | Gera o restante do slide; aviso no log |
 
 ---

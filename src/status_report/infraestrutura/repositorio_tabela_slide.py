@@ -22,6 +22,8 @@ _MARGEM_INFERIOR_PADRAO_POLEGADAS = 0.38
 _ALTURA_CABECALHO_POLEGADAS = 0.28
 _FONTE_CABECALHO_PT = 8.0
 _FONTE_DADOS_PT = 7.5
+# createTable nasce com caixa ~3.28"; nao da para aplicar transform em tabelas.
+_TAMANHO_BASE_API_POLEGADAS = 3000000 / _POL
 
 # Minimo exigido pela Slides API: 32 pt (~0,444 polegadas).
 _LARGURA_MINIMA_POLEGADAS = 406400 / _POL
@@ -43,6 +45,8 @@ class LayoutTabela:
     largura_polegadas: float = _LARGURA_SLIDE_PADRAO_POLEGADAS - 2 * _MARGEM_LATERAL_PADRAO_POLEGADAS
     altura_slide_polegadas: float = _ALTURA_SLIDE_PADRAO_POLEGADAS
     margem_inferior_polegadas: float = _MARGEM_INFERIOR_PADRAO_POLEGADAS
+    # Quando informado, trava a altura da tabela (evita minRowHeight estourar o espaco).
+    altura_tabela_polegadas: float | None = None
 
     @classmethod
     def from_dict(cls, dados: dict[str, float]) -> LayoutTabela:
@@ -54,6 +58,7 @@ class LayoutTabela:
             margem_inferior_polegadas=dados.get(
                 "margem_inferior_polegadas", _MARGEM_INFERIOR_PADRAO_POLEGADAS
             ),
+            altura_tabela_polegadas=dados.get("altura_tabela_polegadas"),
         )
 
 
@@ -69,6 +74,11 @@ class PlantaTabela:
     cor_status: dict[str, float]
     layout: LayoutTabela = field(default_factory=LayoutTabela)
     imagens_para_remover: list[str] = field(default_factory=list)
+    # Estilos opcionais por linha de dados (mesmo indice de ``linhas``).
+    fundos_linha: list[dict[str, float] | None] = field(default_factory=list)
+    negrito_linha: list[bool] = field(default_factory=list)
+    cor_texto_linha: list[dict[str, float] | None] = field(default_factory=list)
+    tamanho_fonte_pt: float | None = None
 
 
 def requests_estrutura(planta: PlantaTabela) -> tuple[list[dict], list[dict]]:
@@ -83,7 +93,6 @@ def requests_estrutura(planta: PlantaTabela) -> tuple[list[dict], list[dict]]:
     n_linhas = len(planta.linhas) + 1
     n_colunas = len(planta.cabecalhos)
     altura_tabela = _calcular_altura_tabela(len(planta.linhas), layout)
-    altura_linha_dados = _altura_linha_dados(len(planta.linhas), altura_tabela)
 
     requests_criacao.append(
         {
@@ -91,16 +100,6 @@ def requests_estrutura(planta: PlantaTabela) -> tuple[list[dict], list[dict]]:
                 "objectId": planta.table_object_id,
                 "elementProperties": {
                     "pageObjectId": planta.slide_object_id,
-                    "size": {
-                        "width": {
-                            "magnitude": int(layout.largura_polegadas * _POL),
-                            "unit": "EMU",
-                        },
-                        "height": {
-                            "magnitude": int(altura_tabela * _POL),
-                            "unit": "EMU",
-                        },
-                    },
                     "transform": {
                         "scaleX": 1,
                         "scaleY": 1,
@@ -144,7 +143,7 @@ def requests_estrutura(planta: PlantaTabela) -> tuple[list[dict], list[dict]]:
                 planta.table_object_id,
                 linha_inicio=1,
                 linha_fim=n_linhas,
-                altura_polegadas=altura_linha_dados,
+                altura_polegadas=_altura_linha_dados(len(planta.linhas), altura_tabela),
             )
         )
 
@@ -156,7 +155,6 @@ def requests_conteudo(planta: PlantaTabela) -> list[dict]:
     requests: list[dict] = []
     table_id = planta.table_object_id
     n_colunas = len(planta.cabecalhos)
-
     n_linhas = len(planta.linhas) + 1
 
     requests.append(
@@ -176,42 +174,99 @@ def requests_conteudo(planta: PlantaTabela) -> list[dict]:
 
     requests.append(_fundo_celula(table_id, 0, 0, 1, n_colunas, COR_CABECALHO))
 
+    usa_fundos_custom = bool(planta.fundos_linha)
     for indice_linha in range(1, len(planta.linhas) + 1):
-        if indice_linha % 2 == 0:
+        desloc = indice_linha - 1
+        fundo_custom = (
+            planta.fundos_linha[desloc]
+            if usa_fundos_custom and desloc < len(planta.fundos_linha)
+            else None
+        )
+        if fundo_custom is not None:
+            requests.append(
+                _fundo_celula(table_id, indice_linha, 0, 1, n_colunas, fundo_custom)
+            )
+        elif not usa_fundos_custom and indice_linha % 2 == 0:
             requests.append(
                 _fundo_celula(table_id, indice_linha, 0, 1, n_colunas, COR_ZEBRA)
             )
 
+    fonte_cab = _FONTE_CABECALHO_PT
     for coluna, titulo in enumerate(planta.cabecalhos):
         requests.append(_inserir_texto(table_id, 0, coluna, titulo))
         requests.append(
             _estilo_texto(
-                table_id, 0, coluna, COR_BRANCO, negrito=True, tamanho=_FONTE_CABECALHO_PT
+                table_id, 0, coluna, COR_BRANCO, negrito=True, tamanho=fonte_cab
             )
         )
 
+    fonte_dados = planta.tamanho_fonte_pt or _FONTE_DADOS_PT
     indice_status = _indice_status(planta.cabecalhos)
     for desloc, linha in enumerate(planta.linhas):
         indice_linha = desloc + 1
+        negrito_linha = (
+            planta.negrito_linha[desloc]
+            if desloc < len(planta.negrito_linha)
+            else False
+        )
+        cor_linha = (
+            planta.cor_texto_linha[desloc]
+            if desloc < len(planta.cor_texto_linha)
+            else None
+        )
         for coluna in range(n_colunas):
             valor = linha[coluna] if coluna < len(linha) else ""
             valor = valor if valor else " "
             requests.append(_inserir_texto(table_id, indice_linha, coluna, valor))
 
             eh_status = coluna == indice_status
-            cor = planta.cor_status if eh_status else COR_TEXTO
+            if eh_status:
+                cor = planta.cor_status
+            elif cor_linha is not None:
+                cor = cor_linha
+            else:
+                cor = COR_TEXTO
             requests.append(
                 _estilo_texto(
                     table_id,
                     indice_linha,
                     coluna,
                     cor,
-                    negrito=eh_status,
-                    tamanho=_FONTE_DADOS_PT,
+                    negrito=eh_status or negrito_linha,
+                    tamanho=fonte_dados,
                 )
             )
 
     return requests
+
+
+def executar_plantas(slides, presentation_id: str, plantas: list[PlantaTabela]) -> None:
+    """Cria, dimensiona e preenche as tabelas."""
+    if not plantas:
+        return
+    criacao: list[dict] = []
+    dimensoes: list[dict] = []
+    for planta in plantas:
+        c, d = requests_estrutura(planta)
+        criacao.extend(c)
+        dimensoes.extend(d)
+    _batch(slides, presentation_id, criacao)
+    _batch(slides, presentation_id, dimensoes)
+
+    conteudo: list[dict] = []
+    for planta in plantas:
+        conteudo.extend(requests_conteudo(planta))
+    _batch(slides, presentation_id, conteudo)
+
+
+def _batch(slides, presentation_id: str, requests: list[dict]) -> None:
+    if not requests:
+        return
+    (
+        slides.presentations()
+        .batchUpdate(presentationId=presentation_id, body={"requests": requests})
+        .execute()
+    )
 
 
 def _magnitudes_colunas(
@@ -240,6 +295,8 @@ def _escalar_larguras_colunas(
 
 
 def _calcular_altura_tabela(n_linhas_dados: int, layout: LayoutTabela) -> float:
+    if layout.altura_tabela_polegadas is not None:
+        return max(layout.altura_tabela_polegadas, _ALTURA_CABECALHO_POLEGADAS + 0.12)
     altura_max = (
         layout.altura_slide_polegadas
         - layout.y_polegadas
@@ -250,10 +307,11 @@ def _calcular_altura_tabela(n_linhas_dados: int, layout: LayoutTabela) -> float:
 
 
 def _altura_linha_dados(n_linhas_dados: int, altura_tabela: float) -> float:
+    """Divide o espaco restante exatamente — sem minimo que estoure a tabela."""
     if n_linhas_dados <= 0:
         return 0.24
-    restante = altura_tabela - _ALTURA_CABECALHO_POLEGADAS
-    return max(restante / n_linhas_dados, 0.22)
+    restante = max(altura_tabela - _ALTURA_CABECALHO_POLEGADAS, 0.12)
+    return restante / n_linhas_dados
 
 
 def _altura_linha(

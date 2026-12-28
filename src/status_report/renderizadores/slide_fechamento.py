@@ -3,7 +3,7 @@
 Placeholders esperados no Slide 17 (fechamento) do template:
 
 - {{EMAIL_COORDENADORA}} -> e-mail da coordenadora responsavel
-- {{DATA}}               -> reutiliza o mesmo placeholder da capa (substituido globalmente)
+- {{DATA}}               -> mes/ano da apresentacao (mesmo da capa)
 """
 from __future__ import annotations
 

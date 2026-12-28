@@ -24,6 +24,8 @@ from status_report.dominio.modelos import ItemProjetoFuncional
 from status_report.infraestrutura.repositorio_planilha import ler_intervalo
 
 _RE_ID_PLANILHA = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
+_RE_ID_DRIVE_FILE = re.compile(r"/file/d/([a-zA-Z0-9_-]+)")
+_RE_ID_OPEN = re.compile(r"[?&]id=([a-zA-Z0-9_-]{20,})")
 _RE_ID_SOLTO = re.compile(r"^[a-zA-Z0-9_-]{20,}$")
 
 # Quantas linhas/colunas varremos ao ler a planilha de origem.
@@ -42,21 +44,23 @@ class PlanilhaProjetoInvalida(RuntimeError):
 
 
 def extrair_id_planilha(link_ou_id: str) -> str:
-    """Aceita um link completo do Sheets ou um ID puro e retorna o ID."""
+    """Aceita link do Sheets/Drive (incl. chip) ou um ID puro e retorna o ID."""
     valor = (link_ou_id or "").strip()
     if not valor:
         raise PlanilhaProjetoInvalida("Link da planilha de Projeto Funcional vazio.")
 
-    correspondencia = _RE_ID_PLANILHA.search(valor)
-    if correspondencia:
-        return correspondencia.group(1)
+    for padrao in (_RE_ID_PLANILHA, _RE_ID_DRIVE_FILE, _RE_ID_OPEN):
+        correspondencia = padrao.search(valor)
+        if correspondencia:
+            return correspondencia.group(1)
 
     if _RE_ID_SOLTO.match(valor):
         return valor
 
     raise PlanilhaProjetoInvalida(
         f"Nao consegui extrair o ID da planilha a partir de: {valor!r}. "
-        "Cole o link completo do Google Sheets ou apenas o ID."
+        "Cole o link completo do Google Sheets/Drive ou apenas o ID "
+        "(smart chips tambem sao aceitos)."
     )
 
 
@@ -65,12 +69,17 @@ def ler_itens_projeto_funcional(
     drive,
     spreadsheet_id: str,
     aba: str | None = None,
+    mapeamentos: list | None = None,
 ) -> tuple[str, list[ItemProjetoFuncional]]:
     """Le e converte a planilha em itens tipados, qualquer que seja o formato.
+
+    ``mapeamentos`` (opcional) vem do cadastro Postgres
+    (``sr_cadastro_mapeamento_painel``). Sem ele, usa o mapeamento embutido.
 
     Returns:
         (nome_da_aba, lista_de_itens)
     """
+    regras = _regras_de_mapeamento(mapeamentos)
     mimetype, nome_arquivo = _obter_metadados(drive, spreadsheet_id)
 
     if mimetype == _MIME_GOOGLE_SHEET:
@@ -83,14 +92,14 @@ def ler_itens_projeto_funcional(
             "Use um Google Sheets ou um arquivo Excel (.xlsx)."
         )
 
-    idx_cabecalho = _localizar_linha_cabecalho(linhas)
+    idx_cabecalho = _localizar_linha_cabecalho(linhas, regras)
     if idx_cabecalho is None:
         raise PlanilhaProjetoInvalida(
             f"Nao encontrei a linha de cabecalho (com 'Status' e 'Descricao') "
-            f"na aba '{aba}'."
+            f"na aba '{aba}'. Ajuste o mapeamento em Cadastros → Painéis."
         )
 
-    mapa = _mapear_colunas(linhas[idx_cabecalho])
+    mapa = _mapear_colunas(linhas[idx_cabecalho], regras)
 
     itens: list[ItemProjetoFuncional] = []
     for linha in linhas[idx_cabecalho + 1 :]:
@@ -209,11 +218,47 @@ def _normalizar(texto: str) -> str:
     return "".join(c for c in decomposto if unicodedata.category(c) != "Mn")
 
 
-def _campo_do_cabecalho(celula: str) -> str | None:
+def _regras_de_mapeamento(mapeamentos: list | None) -> dict[str, list[str]]:
+    """campo_interno -> aliases normalizados (somente colunas com extrair=True)."""
+    if not mapeamentos:
+        return {}
+    regras: dict[str, list[str]] = {}
+    for m in mapeamentos:
+        if not getattr(m, "extrair", True) or not getattr(m, "ativo", True):
+            continue
+        campo = str(getattr(m, "campo_interno", "") or "").strip()
+        if not campo:
+            continue
+        aliases_fn = getattr(m, "aliases", None)
+        brutos = aliases_fn() if callable(aliases_fn) else []
+        aliases = []
+        for alias in brutos:
+            n = _normalizar(str(alias))
+            if n:
+                aliases.append(n)
+        if aliases:
+            regras[campo] = aliases
+    return regras
+
+
+def _campo_do_cabecalho(
+    celula: str, regras: dict[str, list[str]] | None = None
+) -> str | None:
     """Mapeia um texto de cabecalho para o nome interno do campo."""
     n = _normalizar(celula)
     if not n:
         return None
+
+    if regras:
+        for campo, aliases in regras.items():
+            for alias in aliases:
+                if n == alias or (len(alias) >= 4 and alias in n):
+                    return campo
+                if campo == "status" and (n == "status" or n.startswith("status")):
+                    return campo
+        return None
+
+    # Fallback embutido (quando o banco ainda nao tem mapeamento)
     if n in {"#", "n", "no", "nº", "item", "id"}:
         return "numero"
     if "registro" in n or n == "data":
@@ -233,18 +278,22 @@ def _campo_do_cabecalho(celula: str) -> str | None:
     return None
 
 
-def _localizar_linha_cabecalho(linhas: list[list[str]]) -> int | None:
+def _localizar_linha_cabecalho(
+    linhas: list[list[str]], regras: dict[str, list[str]] | None = None
+) -> int | None:
     for indice, linha in enumerate(linhas):
-        campos = {_campo_do_cabecalho(celula) for celula in linha}
+        campos = {_campo_do_cabecalho(celula, regras) for celula in linha}
         if "status" in campos and "descricao" in campos:
             return indice
     return None
 
 
-def _mapear_colunas(linha_cabecalho: list[str]) -> dict[str, int]:
+def _mapear_colunas(
+    linha_cabecalho: list[str], regras: dict[str, list[str]] | None = None
+) -> dict[str, int]:
     mapa: dict[str, int] = {}
     for indice, celula in enumerate(linha_cabecalho):
-        campo = _campo_do_cabecalho(celula)
+        campo = _campo_do_cabecalho(celula, regras)
         if campo and campo not in mapa:
             mapa[campo] = indice
     return mapa

@@ -30,7 +30,6 @@ def main() -> None:
     intervalos = [
         ("Coord_Status_Report", config.intervalo_coordenadoras),
         ("Clientes", config.intervalo_cadastro_clientes),
-        ("Projetos_Funcionais", config.intervalo_indice_projetos),
     ]
     nomes_existentes = [a["properties"]["title"] for a in abas]
     for rotulo, intervalo in intervalos:
